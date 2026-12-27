@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import type { AppInfo, Bookmark } from '@halone/sdk'
+import type { AppInfo, Bookmark, WindowInfo } from '@halone/sdk'
 import AppIcon from '../shared/AppIcon.vue'
 import AppTile from './AppTile.vue'
 import Icon from '../shared/Icon.vue'
@@ -117,6 +117,10 @@ const browserTile = computed<AppInfo>(() => ({
 }))
 
 const openBrowser = (isPrivate = false) => run(() => halone.browser.open(browserTile.value.entry, isPrivate))
+
+/** A web window has no app of its own; it wears the browser's tile icon. */
+const appForWindow = (window: WindowInfo) =>
+  appFor(window.appId) ?? (window.kind === 'web' ? browserTile.value : undefined)
 
 function browserMenu(event: MouseEvent) {
   showMenu(
@@ -276,7 +280,7 @@ function toggleFollow() {
       <div v-else-if="tab === 'windows'" class="windows">
         <p v-if="others.length === 0" class="x-muted">Nothing else is open.</p>
         <div v-for="window in others" :key="window.id" class="window" :class="{ focused: window.focused }">
-          <AppIcon class="window-icon" :app="appFor(window.appId)" />
+          <AppIcon class="window-icon" :app="appForWindow(window)" />
           <span class="window-title">
             {{ window.title }}
             <span class="x-muted meta">{{ window.pinned ? 'World-locked' : 'Following' }}</span>

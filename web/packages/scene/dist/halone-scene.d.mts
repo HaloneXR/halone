@@ -53,6 +53,7 @@ export declare class SimulatorScene {
     open(id: string, widthPx: number, heightPx: number): void;
     resize(id: string, widthPx: number, heightPx: number, draggedCorner: string): void;
     close(id: string): void;
+    setZoom(id: string, zoom: number): void;
     setPinned(id: string, pinned: boolean): void;
     bringIntoView(id: string, headYawDegrees: number): boolean;
     recentre(): void;

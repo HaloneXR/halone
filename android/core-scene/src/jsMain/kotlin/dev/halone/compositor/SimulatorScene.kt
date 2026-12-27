@@ -140,6 +140,11 @@ class SimulatorScene(private val panelDistancePx: Double) {
         scene.layOutCylindrical(immediate = false)
     }
 
+    /** Magnifies a window about its centre, for a pinch on the phone. */
+    fun setZoom(id: String, zoom: Double) {
+        scene.setZoom(panel(id), zoom.toFloat())
+    }
+
     fun setPinned(id: String, pinned: Boolean) {
         val panel = panel(id)
         if (panel.follow.enabled == pinned) scene.setFollow(panel, panel.follow.copy(enabled = !pinned))

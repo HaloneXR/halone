@@ -287,4 +287,6 @@ suggests.
   spacing.
 - **The phone pointer with grab** — the two-finger grab gesture on the pointer
   pad is written and was never reached; every grab this session was head gaze.
+  A tap on a title bar now toggles the grab, and holding it grabs at once; a
+  two-finger spread on the pad magnifies the window under the pointer.
 - **Cursor depth across panels** at a deliberate overlap.

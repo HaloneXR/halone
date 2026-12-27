@@ -13,12 +13,15 @@ class PadGesturesTest {
         override fun onScrollStart() { events += "scroll" }
         override fun onScrollMove(dxDp: Float, dyDp: Float) { events += "move %.0f,%.0f".format(dxDp, dyDp) }
         override fun onScrollEnd() { events += "scrolled" }
+        override fun onPinchStart() { events += "pinch" }
+        override fun onPinch(scale: Float) { events += "pinch %.2f".format(scale) }
+        override fun onPinchEnd() { events += "pinched" }
     })
 
     @Test
     fun `a short still touch is a one-finger tap`() {
         gestures.down(0, 100f, 100f)
-        gestures.move(105f, 103f)
+        gestures.move(1, 105f, 103f, 0f)
         gestures.up(150)
 
         assertEquals(listOf("tap1"), events)
@@ -27,8 +30,8 @@ class PadGesturesTest {
     @Test
     fun `travel past the deadzone scrolls by the finger's movement`() {
         gestures.down(0, 100f, 100f)
-        gestures.move(100f, 120f)
-        gestures.move(100f, 150f)
+        gestures.move(1, 100f, 120f, 0f)
+        gestures.move(1, 100f, 150f, 0f)
         gestures.up(300)
 
         assertEquals(listOf("scroll", "move 0,20", "move 0,30", "scrolled"), events)
@@ -37,7 +40,7 @@ class PadGesturesTest {
     @Test
     fun `a scroll is never also a tap or a hold`() {
         gestures.down(0, 0f, 0f)
-        gestures.move(30f, 0f)
+        gestures.move(1, 30f, 0f, 0f)
         gestures.tick(holdMs(1) + 10)
         gestures.up(holdMs(1) + 20)
 
@@ -49,7 +52,7 @@ class PadGesturesTest {
         gestures.down(0, 0f, 0f)
         assertEquals(holdMs(1), gestures.nextDeadline())
         gestures.tick(holdMs(1))
-        gestures.move(40f, 0f)
+        gestures.move(1, 40f, 0f, 0f)
         gestures.up(2_000)
 
         assertEquals(listOf("hold1", "release1"), events)
@@ -139,7 +142,7 @@ class PadGesturesTest {
     fun `swiping only scrolls with one finger`() {
         gestures.down(0, 0f, 0f)
         gestures.fingerAdded(10, 2)
-        gestures.move(0f, 60f)
+        gestures.move(2, 0f, 60f, 0f)
         gestures.fingerLifted()
         gestures.up(200)
 
@@ -149,7 +152,7 @@ class PadGesturesTest {
     @Test
     fun `cancelling ends whatever was under way`() {
         gestures.down(0, 0f, 0f)
-        gestures.move(0f, 40f)
+        gestures.move(1, 0f, 40f, 0f)
         gestures.cancel()
 
         assertEquals(listOf("scroll", "move 0,40", "scrolled"), events)
@@ -170,5 +173,60 @@ class PadGesturesTest {
     @Test
     fun `letting go of a still hold before it is decided is a long press too`() {
         assertEquals(PadGestures.HoldIntent.MENU, PadGestures.holdIntent(100, 0.2f, released = true))
+    }
+
+    @Test
+    fun `spreading two fingers pinches instead of tapping`() {
+        gestures.down(0, 100f, 100f)
+        gestures.fingerAdded(10, 2, 80f)
+        gestures.move(2, 100f, 100f, 120f)
+        gestures.fingerLifted()
+        gestures.up(200)
+
+        assertEquals(listOf("pinch", "pinch 1.50", "pinched"), events)
+    }
+
+    @Test
+    fun `closing two fingers reports a scale below one`() {
+        gestures.down(0, 100f, 100f)
+        gestures.fingerAdded(10, 2, 120f)
+        gestures.move(2, 100f, 100f, 80f)
+
+        assertEquals(listOf("pinch", "pinch 0.67"), events)
+    }
+
+    @Test
+    fun `a spread inside the slop is still a two-finger tap`() {
+        gestures.down(0, 100f, 100f)
+        gestures.fingerAdded(10, 2, 100f)
+        gestures.move(2, 100f, 100f, 108f)
+        gestures.fingerLifted()
+        gestures.up(180)
+
+        assertEquals(listOf("tap2"), events)
+    }
+
+    @Test
+    fun `two fingers moving together stay a hold rather than a pinch`() {
+        gestures.down(0, 100f, 100f)
+        gestures.fingerAdded(10, 2, 80f)
+        gestures.move(2, 140f, 100f, 80f)
+        gestures.tick(10 + holdMs(2))
+        gestures.fingerLifted()
+        gestures.up(900)
+
+        assertEquals(listOf("hold2", "release2"), events)
+    }
+
+    @Test
+    fun `a pinch after the hold has started does not zoom`() {
+        gestures.down(0, 100f, 100f)
+        gestures.fingerAdded(10, 2, 80f)
+        gestures.tick(10 + holdMs(2))
+        gestures.move(2, 100f, 100f, 160f)
+        gestures.fingerLifted()
+        gestures.up(900)
+
+        assertEquals(listOf("hold2", "release2"), events)
     }
 }

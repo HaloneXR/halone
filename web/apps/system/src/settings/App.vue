@@ -286,6 +286,20 @@ const allSections: Section[] = [
         title: 'Browsing data',
         items: [
           {
+            kind: 'toggle',
+            key: 'browser.neverStoreHistory',
+            label: 'Never store browser history',
+            help: 'Ordinary tabs are not added to history. Private tabs never are. Existing history stays until you clear it.',
+          },
+          {
+            kind: 'action',
+            key: 'clearAllData',
+            label: 'Clear all browsing data',
+            help: 'Removes history, cookies and cached files. Bookmarks and downloads stay.',
+            button: 'Clear',
+            run: () => halone.browser.clearData({ history: true, cookies: true, cache: true }),
+          },
+          {
             kind: 'action',
             key: 'library',
             label: 'History, bookmarks and downloads',
@@ -296,9 +310,9 @@ const allSections: Section[] = [
           {
             kind: 'action',
             key: 'clear',
-            label: 'Clear history and cookies',
-            help: 'Choose what to clear: history, cookies and site data, cached files.',
-            button: 'Clear…',
+            label: 'Choose what to clear',
+            help: 'Pick history, cookies or cached files.',
+            button: 'Choose…',
             run: () => halone.apps.launch('library', 'clear'),
           },
         ],
@@ -436,6 +450,20 @@ const allSections: Section[] = [
         note: 'Connecting a mouse or trackpad over Bluetooth switches to it automatically, and a connected keyboard types into the window under the cursor.',
       },
       {
+        shown: () => settings.value?.['input.pointer'] === 'phone',
+        items: [
+          {
+            kind: 'slider',
+            key: 'input.pointerSmoothing',
+            label: 'Pointer smoothing',
+            help: 'How much hand tremor is filtered out of the phone pointer. More is steadier but lags a quick turn.',
+            step: 0.05,
+            format: (v) => `${Math.round(v * 100)}%`,
+          },
+        ],
+        note: 'At 0 the phone’s raw motion reaches the cursor; higher values steady a small aim but let a fast turn through.',
+      },
+      {
         shown: () => settings.value?.['input.pointer'] === 'touchpad' || pointingDevice.value,
         items: [
           {
@@ -481,7 +509,7 @@ const allSections: Section[] = [
           padSlot('gesture.pad.hold2', 'Two-finger hold', 'Two fingers kept down, until one lifts.'),
           padSlot('gesture.pad.hold3', 'Three-finger hold', 'Three fingers kept down, until one lifts.'),
         ],
-        note: 'Swiping one finger across the pad always scrolls what the pointer is on.',
+        note: 'Swiping one finger across the pad always scrolls what the pointer is on. Spread or close two fingers to zoom the window under the pointer.',
       },
       {
         title: 'Phone as touchpad',

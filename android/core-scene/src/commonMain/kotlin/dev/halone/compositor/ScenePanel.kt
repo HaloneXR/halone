@@ -129,6 +129,16 @@ abstract class ScenePanel(
     var follow: SmoothFollow = follow
 
     /**
+     * How much the window is magnified over the size its pixels were fitted at.
+     *
+     * A zoom is angular, not physical: the pixels and the depth stay put, and
+     * [pose]'s metres grow, so text and controls get larger in view without a
+     * layout change or a vergence/accommodation conflict. 1 is the fitted size.
+     */
+    @Volatile
+    var zoom: Float = 1f
+
+    /**
      * This panel's place in the layout, as an angle **relative to the wearer's
      * forward**: the heading it returns to on a recentre, and the offset a
      * follower keeps as it follows.
@@ -198,7 +208,9 @@ abstract class ScenePanel(
     ) {
         val halfV = toRadians(verticalFovDegrees / 2.0)
         val visibleHeight = 2.0 * pose.distanceMetres * kotlin.math.tan(halfV)
-        val height = (visibleHeight * verticalFill).toFloat()
+        // A zoom survives a re-fit, so changing the comfort distance does not
+        // undo a window the wearer has magnified.
+        val height = (visibleHeight * verticalFill * zoom).toFloat()
         pose = pose.copy(widthMetres = height * aspect, heightMetres = height)
     }
 

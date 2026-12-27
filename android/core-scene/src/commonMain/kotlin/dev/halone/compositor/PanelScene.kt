@@ -1259,6 +1259,29 @@ open class PanelScene<P : ScenePanel> {
         }
     }
 
+    /**
+     * Magnifies a window about its centre, for a pinch on the phone.
+     *
+     * [zoom] is relative to the size the window's pixels were fitted at, not a
+     * factor on the current size, so a pinch can ask for an absolute scale and
+     * clamping cannot make it drift. The pixels, the aspect and the stereo
+     * distance do not change: only the angle the window subtends. Hit testing,
+     * the title bar and the cursor all read the same [PanelPose], so they grow
+     * with it.
+     */
+    fun setZoom(panel: P, zoom: Float): Boolean {
+        if (panel !in mutable || !zoom.isFinite()) return false
+        val target = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
+        val applied = target / panel.zoom
+        if (applied == 1f) return false
+        panel.zoom = target
+        panel.pose = panel.pose.copy(
+            widthMetres = panel.pose.widthMetres * applied,
+            heightMetres = panel.pose.heightMetres * applied,
+        )
+        return true
+    }
+
     /** True while a window is easing to a new size; its old picture is what is shown stretched. */
     fun isAnimatingResize(panel: P): Boolean = panel in resizeAnimations
 
@@ -1664,6 +1687,10 @@ open class PanelScene<P : ScenePanel> {
 
         /** How long a window takes to ease into a new size. */
         private const val RESIZE_SECONDS = 0.22f
+
+        /** How far a pinch may scale a window either way from its fitted size. */
+        const val MIN_ZOOM = 0.5f
+        const val MAX_ZOOM = 3f
 
         /** How quickly the overlays turn to face the head. */
         private const val OVERLAY_FOLLOW_SECONDS = 0.15f

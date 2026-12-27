@@ -153,7 +153,10 @@ class ShellSession(
     }
     private val background = Executors.newFixedThreadPool(2)
     private val browsing = BrowserData(
-        BrowserHistory(FileStore(context, "history.json", hardware)),
+        BrowserHistory(
+            FileStore(context, "history.json", hardware),
+            recording = { !shell.settings.boolean(ShellSettings.BROWSER_NEVER_STORE_HISTORY) },
+        ),
         Bookmarks(FileStore(context, "bookmarks.json", hardware)),
         Downloads(FileStore(context, "downloads.json", hardware)),
     )
@@ -870,7 +873,9 @@ class ShellSession(
                 panel.fitToFov(fov, fillFor(panel.engine.heightPx))
             }
         }
-        if (changedKey == ShellSettings.INPUT_POINTER) onPointer(settings.string(ShellSettings.INPUT_POINTER))
+        if (changedKey == ShellSettings.INPUT_POINTER || changedKey == ShellSettings.INPUT_POINTER_SMOOTHING) {
+            onPointer(settings.string(ShellSettings.INPUT_POINTER))
+        }
         if (changedKey == null || changedKey == ShellSettings.DEVELOPER_ENABLED) {
             val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
             android.webkit.WebView.setWebContentsDebuggingEnabled(debuggable || settings.boolean(ShellSettings.DEVELOPER_ENABLED))

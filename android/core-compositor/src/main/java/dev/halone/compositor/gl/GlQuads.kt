@@ -7,6 +7,7 @@ import dev.halone.glasses.math.Vec3
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.hypot
 
 internal object Gl {
     /** From GL_OES_EGL_image_external; not in the GLES20 constants. */
@@ -584,8 +585,9 @@ internal class SolidQuad {
 }
 
 /**
- * A ribbon between two points in the world, turned to face the viewer, its
- * colour fading from one end to the other: the gyro pointer's beam.
+ * A ribbon between two points, its colour fading from one end to the other:
+ * the gyro pointer's beam. Drawn in the eye's screen space, so both eyes start
+ * it at the same point and it fuses.
  */
 internal class BeamQuad {
     private var program = 0
@@ -606,38 +608,41 @@ internal class BeamQuad {
     }
 
     /**
-     * From [from] to [to], world points around a viewer at the origin, [fromWidth]
-     * and [toWidth] wide in metres, [fromAlpha] and [toAlpha] opaque. Expects
-     * premultiplied blending.
+     * A straight line in the eye's own screen space, from ([fromX], [fromY]) to
+     * ([toX], [toY]) in normalised device coordinates, [width] across. Its two
+     * ends are screen points rather than world points, so both eyes draw it
+     * from the same place: a gyro beam must not start at a point 25 cm away,
+     * where the eyes cannot fuse it, or it reads as two lines meeting at the
+     * cursor.
      */
-    fun draw(
-        viewProjection: FloatArray,
-        from: Vec3,
-        to: Vec3,
-        fromWidth: Float,
-        toWidth: Float,
+    fun drawScreen(
+        ortho: FloatArray,
+        fromX: Float,
+        fromY: Float,
+        toX: Float,
+        toY: Float,
+        width: Float,
         fromAlpha: Float,
         toAlpha: Float,
         r: Float,
         g: Float,
         b: Float,
     ) {
-        val along = to - from
-        val middle = (from + to) * 0.5f
-        var side = along.cross(middle)
-        if (side.length < 1e-9f) return
-        side = side * (1f / side.length)
-        val a = side * (fromWidth / 2f)
-        val c = side * (toWidth / 2f)
-        put(0, from - a, fromAlpha)
-        put(1, from + a, fromAlpha)
-        put(2, to - c, toAlpha)
-        put(3, to + c, toAlpha)
+        val dx = toX - fromX
+        val dy = toY - fromY
+        val length = hypot(dx, dy)
+        if (length < 1e-6f) return
+        val nx = -dy / length * width / 2f
+        val ny = dx / length * width / 2f
+        put(0, Vec3(fromX - nx, fromY - ny, 0f), fromAlpha)
+        put(1, Vec3(fromX + nx, fromY + ny, 0f), fromAlpha)
+        put(2, Vec3(toX - nx, toY - ny, 0f), toAlpha)
+        put(3, Vec3(toX + nx, toY + ny, 0f), toAlpha)
         vertices.position(0)
         vertices.put(corners)
 
         GLES20.glUseProgram(program)
-        GLES20.glUniformMatrix4fv(uMvp, 1, false, viewProjection, 0)
+        GLES20.glUniformMatrix4fv(uMvp, 1, false, ortho, 0)
         GLES20.glUniform3f(uColor, r, g, b)
         vertices.position(0)
         GLES20.glVertexAttribPointer(aPosition, 3, GLES20.GL_FLOAT, false, STRIDE, vertices)
@@ -656,7 +661,6 @@ internal class BeamQuad {
         corners[index * 4 + 2] = point.z
         corners[index * 4 + 3] = alpha
     }
-
     companion object {
         private const val STRIDE = 4 * 4
 

@@ -53,6 +53,15 @@ class BrowserDataTest {
     }
 
     @Test
+    fun `a history that is not recording ignores visits and titles`() {
+        val history = BrowserHistory(MemoryStore(), clock, recording = { false })
+        history.visited("https://a.example/", "A")
+        history.titled("https://a.example/", "Later title")
+
+        assertTrue(history.list().isEmpty())
+    }
+
+    @Test
     fun `bookmarking a page twice gives back the first bookmark`() {
         val bookmarks = Bookmarks(MemoryStore(), clock)
         val first = bookmarks.add("https://a.example/", "A")

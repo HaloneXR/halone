@@ -1,5 +1,6 @@
 package dev.halone.app.pointer
 
+import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
@@ -13,16 +14,33 @@ import kotlin.math.hypot
  * - tap with 1, 2 or 3 fingers: lifted before the hold time
  * - hold with 1, 2 or 3 fingers: kept down past [holdMs], until a finger lifts
  * - one finger swiped past [DEADZONE_DP]: scroll, the finger's travel dragging the page
+ * - two fingers whose distance changes past [PINCH_SLOP_DP] before a hold:
+ *   pinch, reported as the spread relative to where it began
  */
 class PadGestures(private val listener: Listener) {
 
     interface Listener {
+        /**
+         * A touch landed. The listener can remember what was under the pointer
+         * before the tap nudged the phone, and aim the tap there.
+         */
+        fun onDown() {}
         fun onTap(fingers: Int) {}
         fun onHoldStart(fingers: Int) {}
         fun onHoldEnd(fingers: Int) {}
         fun onScrollStart() {}
         fun onScrollMove(dxDp: Float, dyDp: Float) {}
         fun onScrollEnd() {}
+
+        /** Two fingers started changing their distance; [onPinch] follows. */
+        fun onPinchStart() {}
+
+        /** The spread relative to where the pinch began: 1 unchanged, >1 apart, <1 together. */
+        fun onPinch(scale: Float) {}
+        fun onPinchEnd() {}
+
+        /** Every finger is up: the gesture is over, however it ended. */
+        fun onTouchUp() {}
     }
 
     private sealed interface State
@@ -33,9 +51,16 @@ class PadGestures(private val listener: Listener) {
      * joins: a three-finger gesture arrives one finger at a time, and must not
      * become a two-finger hold on the way.
      */
-    private data class Pending(val since: Long, val fingers: Int, val x: Float, val y: Float) : State
+    private data class Pending(
+        val since: Long,
+        val fingers: Int,
+        val x: Float,
+        val y: Float,
+        val spread: Float = 0f,
+    ) : State
     private data class Swiping(var lastX: Float, var lastY: Float) : State
     private data class Holding(val fingers: Int) : State
+    private data class Pinching(val startSpread: Float) : State
 
     /** The gesture has been decided and acted on; ignore everything until all fingers lift. */
     private data object Spent : State
@@ -44,28 +69,60 @@ class PadGestures(private val listener: Listener) {
 
     fun down(at: Long, x: Float, y: Float) {
         state = Pending(at, 1, x, y)
+        listener.onDown()
     }
 
-    fun move(x: Float, y: Float) {
+    /**
+     * [count] fingers are down with their centroid at [x], [y], and, for two
+     * fingers, [spread] between them — all in dp.
+     */
+    fun move(count: Int, x: Float, y: Float, spread: Float) {
         when (val current = state) {
-            is Pending -> if (current.fingers == 1 && hypot(x - current.x, y - current.y) > DEADZONE_DP) {
-                state = Swiping(x, y)
-                listener.onScrollStart()
-                listener.onScrollMove(x - current.x, y - current.y)
+            is Pending -> {
+                if (current.fingers == 1 && count == 1 && hypot(x - current.x, y - current.y) > DEADZONE_DP) {
+                    state = Swiping(x, y)
+                    listener.onScrollStart()
+                    listener.onScrollMove(x - current.x, y - current.y)
+                    return
+                }
+                if (current.fingers == 2 && count == 2 && startsPinch(current.spread, spread)) {
+                    state = Pinching(current.spread)
+                    listener.onPinchStart()
+                    listener.onPinch(spread / current.spread)
+                    return
+                }
+                if (count >= 2) {
+                    // Keep the spread the pair started with: a pinch is
+                    // measured from where the two fingers first landed.
+                    state = current.copy(x = x, y = y)
+                }
             }
             is Swiping -> {
                 listener.onScrollMove(x - current.lastX, y - current.lastY)
                 current.lastX = x
                 current.lastY = y
             }
+            is Pinching -> if (count == 2) listener.onPinch(spread / current.startSpread)
             else -> Unit
         }
     }
 
     /** [fingers] is how many are down now, the new one included. */
-    fun fingerAdded(at: Long, fingers: Int) {
-        val current = state
-        if (current is Pending) state = current.copy(since = at, fingers = fingers.coerceAtMost(MAX_FINGERS))
+    fun fingerAdded(at: Long, fingers: Int, spread: Float = 0f) {
+        when (val current = state) {
+            is Pending -> state = current.copy(
+                since = at,
+                fingers = fingers.coerceAtMost(MAX_FINGERS),
+                spread = if (fingers == 2) spread else 0f,
+            )
+            is Pinching -> {
+                // A third finger is not part of the pinch; ignore all of it
+                // rather than zooming until the hand comes off.
+                listener.onPinchEnd()
+                state = Spent
+            }
+            else -> Unit
+        }
     }
 
     /** A finger lifted while at least one other stays down. */
@@ -79,6 +136,10 @@ class PadGestures(private val listener: Listener) {
                 listener.onHoldEnd(current.fingers)
                 state = Spent
             }
+            is Pinching -> {
+                listener.onPinchEnd()
+                state = Spent
+            }
             else -> Unit
         }
     }
@@ -88,9 +149,11 @@ class PadGestures(private val listener: Listener) {
             is Pending -> if (at - current.since < holdMs(current.fingers)) listener.onTap(current.fingers)
             is Swiping -> listener.onScrollEnd()
             is Holding -> listener.onHoldEnd(current.fingers)
+            is Pinching -> listener.onPinchEnd()
             else -> Unit
         }
         state = Idle
+        listener.onTouchUp()
     }
 
     fun cancel() = up(Long.MAX_VALUE)
@@ -114,9 +177,23 @@ class PadGestures(private val listener: Listener) {
         const val DEADZONE_DP = 16f
         const val MAX_FINGERS = 3
 
-        /** How long the pointer has to stay put once a hold starts, and how far it may wander, for a menu. */
-        const val STILL_MS = 350L
+        /** How far two fingers must change their distance before it is a pinch rather than a hold. */
+        const val PINCH_SLOP_DP = 12f
+
+        /** Fingers this close together have no meaningful spread to divide by. */
+        const val MIN_SPREAD_DP = 24f
+
+        /**
+         * How long the finger has to stay down without the pointer moving for
+         * it to be a context menu. It matches the one-finger hold time, so a
+         * tap ([holdMs]) is always a click and a longer still press is always
+         * a menu; moving the pointer before then is a drag.
+         */
+        const val STILL_MS = 600L
         const val STILL_SLOP_DEGREES = 1f
+
+        private fun startsPinch(start: Float, now: Float): Boolean =
+            start >= MIN_SPREAD_DP && now >= MIN_SPREAD_DP && abs(now - start) > PINCH_SLOP_DP
 
         /**
          * Decides a one-finger hold by what the pointer does after it starts,

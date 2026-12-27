@@ -15,6 +15,8 @@ class BrowserHistory(
     private val store: SettingsStore,
     private val clock: () -> Long = System::currentTimeMillis,
     private val limit: Int = LIMIT,
+    /** False when the wearer has asked that ordinary tabs not be recorded. */
+    private val recording: () -> Boolean = { true },
 ) {
     private val entries = ArrayList<HistoryEntry>()
 
@@ -33,7 +35,7 @@ class BrowserHistory(
     }
 
     fun visited(url: String, title: String? = null) {
-        if (!recordable(url)) return
+        if (!recording() || !recordable(url)) return
         val previous = entries.firstOrNull { it.url == url }
         entries.remove(previous)
         entries.add(0, HistoryEntry(url, title?.takeIf { it.isNotBlank() } ?: previous?.title.orEmpty(), clock()))
@@ -43,6 +45,7 @@ class BrowserHistory(
 
     /** A page's title, which arrives after the visit. */
     fun titled(url: String, title: String) {
+        if (!recording()) return
         val index = entries.indexOfFirst { it.url == url }
         if (index < 0 || title.isBlank() || entries[index].title == title) return
         entries[index] = entries[index].copy(title = title)
