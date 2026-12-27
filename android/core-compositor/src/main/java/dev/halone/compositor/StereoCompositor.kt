@@ -432,6 +432,14 @@ class StereoCompositor(
     @Volatile
     var pointerDirection: Vec3? = null
 
+    /**
+     * Where the gyro beam starts, in world coordinates: the hand holding the
+     * phone. It stays put when only the head turns, and moves as the phone is
+     * aimed. Null draws the beam from a fixed point at the bottom of the view.
+     */
+    @Volatile
+    var beamOrigin: Vec3? = null
+
     @Volatile
     var lastHit: SceneHit? = null
         private set
@@ -526,7 +534,12 @@ class StereoCompositor(
     private val bitmapQuad = BitmapQuad()
     private val beam = BeamQuad()
     private val cursorTextures = CursorTextures()
-    private val beamOrigin = FloatArray(4)
+    private val beamWorld = FloatArray(4)
+    private val beamNdc = FloatArray(4)
+    private val beamStartNdc = FloatArray(4)
+    private val beamOrtho = FloatArray(16)
+    private val monoView = FloatArray(16)
+    private val monoViewProjection = FloatArray(16)
     private val arc = ArcQuad()
     private val titleBars = TitleBarPainter()
     private val notices = NoticePainter()
@@ -616,6 +629,9 @@ class StereoCompositor(
         frame.initialise()
         bitmapQuad.initialise()
         beam.initialise()
+        // Screen-space geometry: x and y in [-1, 1], which is where the beam's
+        // near end lives so both eyes start it at the same point.
+        Matrix.orthoM(beamOrtho, 0, -1f, 1f, -1f, 1f, -1f, 1f)
         arc.initialise()
         solid.initialise()
         // The offscreen targets themselves are sized later, once the surface
@@ -1306,20 +1322,47 @@ class StereoCompositor(
     }
 
     /**
-     * The gyro pointer's beam: from below the view, as if from the hand that
-     * holds the phone, to where [cursorModel] puts the cursor, fading as it
-     * goes so the ring at its end is what the eye lands on.
+     * The gyro pointer's beam, from the hand holding the phone to the cursor.
+     *
+     * The start is a world point projected through a head-centred, mono view,
+     * so both eyes draw it from the same screen position: a beam anchored in
+     * the world near the eyes cannot be fused, and the two lines meet at the
+     * cursor as a V. Making the near end one screen point and the far end each
+     * eye's cursor keeps it a single line, while the start still stays fixed
+     * in the room as the head turns and moves as the phone is aimed.
      */
     private fun drawBeam(viewProjection: FloatArray) {
+        var fromX = BEAM_SCREEN_X
+        var fromY = BEAM_SCREEN_Y
+        beamOrigin?.let { start ->
+            Matrix.invertM(monoView, 0, headMatrix, 0)
+            Matrix.multiplyMM(monoViewProjection, 0, projections[0], 0, monoView, 0)
+            beamWorld[0] = start.x
+            beamWorld[1] = start.y
+            beamWorld[2] = start.z
+            beamWorld[3] = 1f
+            Matrix.multiplyMV(beamStartNdc, 0, monoViewProjection, 0, beamWorld, 0)
+            val startW = beamStartNdc[3]
+            if (startW <= 1e-6f) return
+            fromX = beamStartNdc[0] / startW
+            fromY = beamStartNdc[1] / startW
+        }
+
         val target = Vec3(cursorModel[12], cursorModel[13], cursorModel[14])
-        Matrix.multiplyMV(beamOrigin, 0, headMatrix, 0, BEAM_ORIGIN, 0)
-        val origin = Vec3(beamOrigin[0], beamOrigin[1], beamOrigin[2])
-        beam.draw(
-            viewProjection,
-            origin,
-            target,
-            fromWidth = origin.length * BEAM_WIDTH_PER_METRE,
-            toWidth = target.length * BEAM_WIDTH_PER_METRE,
+        beamWorld[0] = target.x
+        beamWorld[1] = target.y
+        beamWorld[2] = target.z
+        beamWorld[3] = 1f
+        Matrix.multiplyMV(beamNdc, 0, viewProjection, 0, beamWorld, 0)
+        val w = beamNdc[3]
+        if (w <= 1e-6f) return
+        beam.drawScreen(
+            beamOrtho,
+            fromX = fromX,
+            fromY = fromY,
+            toX = beamNdc[0] / w,
+            toY = beamNdc[1] / w,
+            width = BEAM_SCREEN_WIDTH,
             fromAlpha = BEAM_ALPHA_NEAR,
             toAlpha = BEAM_ALPHA_FAR,
             r = 1f,
@@ -1704,13 +1747,14 @@ class StereoCompositor(
         /** The ring's picture, in panel pixels. */
         private const val RING_PX = 26f
 
-        /** Where the beam starts, in head space: below and in front of the eyes, out of view. */
-        private val BEAM_ORIGIN = floatArrayOf(0.06f, -0.35f, -0.25f, 1f)
+        /** Where the beam starts in the eye's screen space: below the view, a little to the right. */
+        private const val BEAM_SCREEN_X = 0.12f
+        private const val BEAM_SCREEN_Y = -1.05f
 
-        /** The beam's width over its distance from the eyes: a constant, thin line. */
-        private const val BEAM_WIDTH_PER_METRE = 0.0025f
-        private const val BEAM_ALPHA_NEAR = 0.8f
-        private const val BEAM_ALPHA_FAR = 0.08f
+        /** The beam's width in normalised screen units: a thin line, about three pixels on an eye. */
+        private const val BEAM_SCREEN_WIDTH = 0.0032f
+        private const val BEAM_ALPHA_NEAR = 0.10f
+        private const val BEAM_ALPHA_FAR = 0.32f
 
         /** The notice card's height for each metre of distance: about 3.4°, a sixth of the view. */
         private const val NOTICE_HEIGHT_PER_METRE = 0.06f

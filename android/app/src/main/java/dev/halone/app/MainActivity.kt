@@ -1646,6 +1646,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (!pointer.start()) return
+        pointer.smoothing = pointerSmoothing()
 
         logLine("  hold the phone however is comfortable, aimed at the panel centre")
         logLine("  the grip is detected from gravity; calibrating in 2s")
@@ -1660,7 +1661,9 @@ class MainActivity : AppCompatActivity() {
             // Feed the compositor continuously; the sensor rate and the frame
             // rate are unrelated, so this samples rather than pushes.
             while (true) {
-                session.compositor?.pointerDirection = pointer.direction()
+                val direction = pointer.direction()
+                session.compositor?.pointerDirection = direction
+                session.compositor?.beamOrigin = pointer.handPoint(direction)
                 delay(8)
             }
         }
@@ -1766,30 +1769,153 @@ class MainActivity : AppCompatActivity() {
 
     private var activeHold: String? = null
 
+    /** What was under the pointer when the pad was touched, so a tap can use its aim from before the tap moved the phone. */
+    private var padDownHit: SceneHit? = null
+
+    /** The touch began on a resize corner: the resize follows the pointer until the finger lifts. */
+    private var cornerResizeTouch = false
+
+    /** The window a pinch is scaling, and its zoom when the pinch began. */
+    private var pinchPanel: Panel? = null
+
+    private var pinchStartZoom = 1f
+
     private val padGestures = object : PadGestures.Listener {
-        override fun onTap(fingers: Int) = runGesture(gestureAction(ShellSettings.padTap(fingers)), "PAD")
+        override fun onDown() {
+            val session = stereoSession
+            val compositor = session?.compositor
+            val aim = compositor?.pointerDirection ?: compositor?.lastAim
+            val hit = aim?.let { session?.scene?.hitTest(it) }
+            padDownHit = hit
+            cornerResizeTouch = false
+            val corner = hit?.part?.corner ?: run {
+                // A press on content starts at once: moving the pointer drags
+                // as soon as it moves, and only staying still for the hold
+                // time opens the menu.
+                if (!menuShowing() && hit?.part == HitPart.CONTENT && gestureAction(ShellSettings.padHold(1)) == "scroll") {
+                    beginHoldPress(hit)
+                }
+                return
+            }
+            if (hit.panel !in (session?.scene?.panels ?: emptyList())) return
+            // A press on a corner starts the resize at once, so it is not a
+            // hold with a window in which to move; lifting the finger applies
+            // the size. A menu on top is dismissed instead.
+            if (dismissMenuOutside(hit)) return
+            if (session?.scene?.beginResize(hit.panel, corner) == true) {
+                chromePress = hit
+                chromePressAim = compositor?.lastAim
+                cornerResizeTouch = true
+            }
+        }
+
+        override fun onTap(fingers: Int) {
+            val hit = padDownHit
+            padDownHit = null
+            if (cornerResizeTouch) {
+                // One finger is released by onTouchUp; a second finger means
+                // the wearer changed their mind, so drop the resize instead.
+                if (fingers > 1) cancelCornerResize()
+                return
+            }
+            if (contentPressActive) {
+                val dragging = holdPressDragging
+                cancelContentPress()
+                // A press that had already become a drag ends with the finger
+                // rather than turning into a click when it lifts.
+                if (dragging) return
+            }
+            runGesture(gestureAction(ShellSettings.padTap(fingers)), "PAD", hit)
+        }
 
         override fun onHoldStart(fingers: Int) {
+            if (cornerResizeTouch) {
+                if (fingers > 1) cancelCornerResize() else return
+            }
+            if (contentPressActive) {
+                if (fingers > 1) cancelContentPress() else return
+            }
             val action = gestureAction(ShellSettings.padHold(fingers))
+            val hit = stereoSession?.compositor?.lastHit
+            if (fingers == 1 && action == "scroll" && hit?.part == HitPart.TITLE_BAR) {
+                // A title bar is a drag handle, not a page: hold it and the
+                // window is picked up at once, with no wait to see whether the
+                // pointer means to drag or open a menu.
+                activeHold = if (grabPanel(hit)) "move-window" else null
+                return
+            }
             activeHold = action
             when (action) {
                 "scroll" -> beginHoldPress()
-                "move-window" -> grabPanel()
+                "move-window" -> activeHold = if (grabPanel()) "move-window" else null
                 else -> runGesture(action, "PAD")
             }
         }
 
         override fun onHoldEnd(fingers: Int) {
+            if (cornerResizeTouch) return
+            if (contentPressActive) {
+                endHoldPress()
+                return
+            }
             when (activeHold) {
                 "scroll" -> endHoldPress()
-                "move-window" -> dropPanel()
+                "move-window" -> dropOrCancelGrab()
             }
             activeHold = null
         }
 
-        override fun onScrollStart() = beginTouch()
-        override fun onScrollMove(dxDp: Float, dyDp: Float) = moveTouchBy(dxDp * SCROLL_PX_PER_DP, dyDp * SCROLL_PX_PER_DP)
-        override fun onScrollEnd() = endTouch()
+        override fun onScrollStart() {
+            if (cornerResizeTouch) return
+            cancelContentPress()
+            beginTouch()
+        }
+
+        override fun onScrollMove(dxDp: Float, dyDp: Float) {
+            if (cornerResizeTouch) return
+            moveTouchBy(dxDp * SCROLL_PX_PER_DP, dyDp * SCROLL_PX_PER_DP)
+        }
+
+        override fun onScrollEnd() {
+            if (cornerResizeTouch) return
+            endTouch()
+        }
+
+        override fun onPinchStart() {
+            if (cornerResizeTouch) cancelCornerResize()
+            cancelContentPress()
+            val scene = stereoSession?.scene
+            val panels = scene?.panels ?: emptyList()
+            val hit = stereoSession?.compositor?.lastHit
+            val panel = hit?.panel?.takeIf { it in panels } ?: scene?.focused?.takeIf { it in panels }
+            pinchPanel = panel
+            pinchStartZoom = panel?.zoom ?: 1f
+            if (panel == null) logLine("  pinch: nothing to zoom")
+        }
+
+        override fun onPinch(scale: Float) {
+            val panel = pinchPanel ?: return
+            stereoSession?.scene?.setZoom(panel, pinchStartZoom * scale)
+        }
+
+        override fun onPinchEnd() {
+            pinchPanel = null
+        }
+
+        override fun onTouchUp() {
+            cancelContentPress()
+            if (!cornerResizeTouch) return
+            cornerResizeTouch = false
+            releaseOnChrome()
+        }
+    }
+
+    /** Drops a corner resize that a second finger or a pinch has taken over. */
+    private fun cancelCornerResize() {
+        if (!cornerResizeTouch) return
+        cornerResizeTouch = false
+        chromePress = null
+        stereoSession?.scene?.cancelResize()
     }
 
     /** A held press not yet known to be a drag or a long press, and where it began. */
@@ -1803,17 +1929,28 @@ class MainActivity : AppCompatActivity() {
 
     private var holdPressDragging = false
 
+    /** A press on page content is following the pointer, either still deciding or dragging. */
+    private var contentPressActive = false
+
     /**
-     * A one-finger hold on the pad, decided as on a touchscreen: moving the
-     * pointer presses where the hold began and drags from there, keeping it
-     * still opens the context menu there. See [PadGestures.holdIntent].
+     * A press on content, decided as on a touchscreen: moving the pointer
+     * presses where the press began and drags from there, staying still opens
+     * the context menu there. See [PadGestures.holdIntent].
+     *
+     * Started on touch-down, so a drag does not wait for the hold time; a tap
+     * cancels it and clicks instead.
      */
-    private fun beginHoldPress() {
-        val compositor = stereoSession?.compositor ?: return
-        holdPressHit = compositor.lastHit
+    private fun beginHoldPress(at: SceneHit? = stereoSession?.compositor?.lastHit) {
+        val session = stereoSession ?: return
+        val compositor = session.compositor ?: return
+        val hit = at ?: return
+        if (hit.part != HitPart.CONTENT || hit.panel !in session.scene.panels) return
+        if (dismissMenuOutside(hit)) return
+        holdPressHit = hit
         holdPressAim = compositor.pointerDirection ?: compositor.lastAim
         holdPressStartedAt = android.os.SystemClock.uptimeMillis()
         holdPressDragging = false
+        contentPressActive = true
         holdPressJob?.cancel()
         holdPressJob = lifecycleScope.launch {
             while (decideHoldPress(released = false)) delay(TOUCH_FOLLOW_MS)
@@ -1828,6 +1965,21 @@ class MainActivity : AppCompatActivity() {
         holdPressHit = null
         holdPressAim = null
         holdPressDragging = false
+        contentPressActive = false
+    }
+
+    /** Ends a content press without deciding it, as a tap, a swipe or a second finger does. */
+    private fun cancelContentPress() {
+        if (!contentPressActive) return
+        contentPressActive = false
+        holdPressJob?.cancel()
+        holdPressJob = null
+        if (holdPressDragging) {
+            holdPressDragging = false
+            endTouch()
+        }
+        holdPressHit = null
+        holdPressAim = null
     }
 
     /** True while the hold is still undecided. */
@@ -1846,8 +1998,12 @@ class MainActivity : AppCompatActivity() {
                 val hit = holdPressHit
                 holdPressHit = null
                 holdPressAim = null
-                if (hit != null) pointerPad?.tick()
-                contextAt(hit, "PAD")
+                // A hold on a title bar, edge or button is a drag, not a page
+                // menu: never tick for one, and never cover it with a menu.
+                if (hit?.part == HitPart.CONTENT) {
+                    pointerPad?.tick()
+                    contextAt(hit, "PAD")
+                }
                 false
             }
         }
@@ -1883,6 +2039,10 @@ class MainActivity : AppCompatActivity() {
         shell?.dismissMenu() ?: scene.hidePopup()
         return true
     }
+
+    /** Whether a menu or dialog is up, so a fresh press should dismiss it rather than act. */
+    private fun menuShowing(): Boolean =
+        stereoSession?.scene?.popupShown == true || shellSession?.shell?.menu != null
 
     /** Actions that happen at once, whichever gesture they are bound to. */
     private fun runGesture(action: String, source: String, hit: SceneHit? = stereoSession?.compositor?.lastHit) {
@@ -2085,6 +2245,9 @@ class MainActivity : AppCompatActivity() {
 
     private var chromePressAim: Vec3? = null
 
+    /** Where the pointer was when the current window was picked up, to tell a drag from a click on release. */
+    private var grabAimAtStart: Vec3? = null
+
     /**
      * A press on the bar picks the window up at once, so a drag carries it from
      * the first movement; a press that never moves is a click and is undone on
@@ -2097,6 +2260,7 @@ class MainActivity : AppCompatActivity() {
         chromePressAim = compositor.lastAim
         if (hit.part == HitPart.TITLE_BAR && session.scene.grabbed == null) {
             session.scene.beginGrab(hit.panel, compositor.lastAim)
+            grabAimAtStart = compositor.lastAim
         }
         hit.part.corner?.let { session.scene.beginResize(hit.panel, it) }
     }
@@ -2109,8 +2273,12 @@ class MainActivity : AppCompatActivity() {
         val compositor = session.compositor ?: return true
         if (press.part == HitPart.TITLE_BAR) {
             if (session.scene.grabbed !== press.panel) return true
-            if (degreesBetween(chromePressAim, compositor.lastAim) < CLICK_SLOP_DEGREES) session.scene.cancelGrab()
-            else dropPanel()
+            if (degreesBetween(chromePressAim, compositor.lastAim) < CLICK_SLOP_DEGREES) {
+                session.scene.cancelGrab()
+                grabAimAtStart = null
+            } else {
+                dropPanel()
+            }
             return true
         }
         if (press.part.corner != null) {
@@ -2174,6 +2342,12 @@ class MainActivity : AppCompatActivity() {
      * remembered "the" panel.
      */
     private fun tapAtHit(hit: SceneHit, label: String) {
+        if (hit.part == HitPart.TITLE_BAR) {
+            // A title bar is a drag handle and has no other click meaning: a
+            // tap picks the window up, and a tap on it again puts it down.
+            toggleGrab(hit)
+            return
+        }
         if (hit.part != HitPart.CONTENT) {
             activateChrome(hit.panel, hit.part)
             return
@@ -2188,6 +2362,7 @@ class MainActivity : AppCompatActivity() {
         pointerJob?.cancel()
         pointerJob = null
         stereoSession?.compositor?.pointerDirection = null
+        stereoSession?.compositor?.beamOrigin = null
         phonePointer?.close()
         phonePointer = null
         logLine("  back to head gaze; the pad still clicks where you look")
@@ -2356,20 +2531,43 @@ class MainActivity : AppCompatActivity() {
      * its new place. Where it was put is recorded as its slot, which is the only
      * frame a follower's position has — see `Scene.endGrab`.
      */
-    private fun grabPanel() {
-        val session = stereoSession ?: run { logLine("not in stereo"); return }
-        val compositor = session.compositor ?: run { logLine("not in stereo"); return }
+    private fun grabPanel(at: SceneHit? = null): Boolean {
+        val session = stereoSession ?: run { logLine("not in stereo"); return false }
+        val compositor = session.compositor ?: run { logLine("not in stereo"); return false }
         session.scene.grabbed?.let {
             logLine("  already holding '${it.id}' — 'drop' to put it down")
-            return
+            return false
         }
-        val hit = compositor.lastHit
-            ?: run { logLine("  nothing under the pointer to grab"); return }
+        val hit = at ?: compositor.lastHit
+            ?: run { logLine("  nothing under the pointer to grab"); return false }
+        if (hit.panel !in session.scene.panels) {
+            logLine("  '${hit.panel.id}' is not a window; only windows can be moved")
+            return false
+        }
         if (!session.scene.beginGrab(hit.panel, compositor.lastAim)) {
             logLine("  no usable pointer direction")
-            return
+            return false
         }
-        logLine("  holding '${hit.panel.id}' — move, then 'drop'")
+        grabAimAtStart = compositor.lastAim
+        logLine("  holding '${hit.panel.id}' — move, then tap the bar or 'drop'")
+        return true
+    }
+
+    /**
+     * Ends a hold that picked a window up. Releasing without having moved it
+     * cancels the grab rather than recording a placement by hand, which would
+     * quietly change how following treats the window.
+     */
+    private fun dropOrCancelGrab() {
+        val session = stereoSession ?: return
+        val aim = session.compositor?.lastAim
+        if (degreesBetween(grabAimAtStart, aim) < CLICK_SLOP_DEGREES) {
+            session.scene.cancelGrab()
+            grabAimAtStart = null
+            logLine("  grab cancelled; the window did not move")
+        } else {
+            dropPanel()
+        }
     }
 
     private fun dropPanel() {
@@ -2377,6 +2575,7 @@ class MainActivity : AppCompatActivity() {
         val compositor = session.compositor ?: run { logLine("not in stereo"); return }
         val panel = session.scene.endGrab(compositor.headYawRadians)
             ?: run { logLine("  not holding anything"); return }
+        grabAimAtStart = null
         logLine("  dropped '${panel.id}' at %+.0f°, slot %+.0f°%s".format(
             Math.toDegrees(panel.pose.yawRadians.toDouble()),
             Math.toDegrees(panel.slotYawRadians.toDouble()),
@@ -2386,8 +2585,8 @@ class MainActivity : AppCompatActivity() {
         ))
     }
 
-    private fun toggleGrab() {
-        if (stereoSession?.scene?.grabbed == null) grabPanel() else dropPanel()
+    private fun toggleGrab(at: SceneHit? = null) {
+        if (stereoSession?.scene?.grabbed == null) grabPanel(at) else dropPanel()
     }
 
     private fun reportArrangement() {
@@ -2552,8 +2751,8 @@ class MainActivity : AppCompatActivity() {
         override fun beginTouch(followPointer: Boolean) = this@MainActivity.beginTouch(followPointer)
         override fun moveTouchBy(dx: Float, dy: Float) = this@MainActivity.moveTouchBy(dx, dy)
         override fun endTouch() = this@MainActivity.endTouch()
-        override fun grabStart() = grabPanel()
-        override fun grabEnd() = dropPanel()
+        override fun grabStart() { grabPanel() }
+        override fun grabEnd() = dropOrCancelGrab()
         override fun touchpadDegreesPerDp() = settingNumber(ShellSettings.TOUCHPAD_SPEED, DEFAULT_TOUCHPAD_SPEED)
         override fun mouseDegreesPerCount() = settingNumber(ShellSettings.MOUSE_SPEED, DEFAULT_MOUSE_SPEED)
         override fun movesWithWindows() =
@@ -2568,6 +2767,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun settingNumber(key: String, default: Double): Float =
         (shellSession?.shell?.settings?.let { runCatching { it.number(key) }.getOrNull() } ?: default).toFloat()
+
+    /** The phone pointer's hand-tremor damping, from the Input setting. */
+    private fun pointerSmoothing(): Float =
+        settingNumber(ShellSettings.INPUT_POINTER_SMOOTHING, DEFAULT_POINTER_SMOOTHING).coerceIn(0f, 1f)
 
     private val cursorImages by lazy { CursorImages.load(assets) }
 
@@ -2593,6 +2796,7 @@ class MainActivity : AppCompatActivity() {
         else if (testDisplay != null) "touchpad"
         else shellSession?.shell?.settings?.let { runCatching { it.string(ShellSettings.INPUT_POINTER) }.getOrNull() } ?: "phone"
         if (compositor.cursorImages !== cursorImages) compositor.cursorImages = cursorImages
+        phonePointer?.smoothing = pointerSmoothing()
         compositor.cursorStyle = when (mode) {
             "phone" -> CursorStyle.BEAM
             "touchpad", "mouse" -> CursorStyle.ARROW
@@ -2902,5 +3106,6 @@ class MainActivity : AppCompatActivity() {
         )
         const val DEFAULT_TOUCHPAD_SPEED = 0.12
         const val DEFAULT_MOUSE_SPEED = 0.04
+        const val DEFAULT_POINTER_SMOOTHING = 0.5
     }
 }

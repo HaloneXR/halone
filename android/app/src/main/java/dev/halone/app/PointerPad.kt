@@ -20,6 +20,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import dev.halone.app.pointer.PadGestures
+import kotlin.math.hypot
 
 /**
  * The phone screen as a click surface while pointing.
@@ -120,8 +121,24 @@ class PointerPad(
                         MotionEvent.ACTION_DOWN -> {
                             gestures.down(at, event.x / density, event.y / density)
                         }
-                        MotionEvent.ACTION_MOVE -> gestures.move(event.x / density, event.y / density)
-                        MotionEvent.ACTION_POINTER_DOWN -> gestures.fingerAdded(at, event.pointerCount)
+                        MotionEvent.ACTION_MOVE -> {
+                            var sumX = 0f
+                            var sumY = 0f
+                            for (i in 0 until event.pointerCount) {
+                                sumX += event.getX(i)
+                                sumY += event.getY(i)
+                            }
+                            val count = event.pointerCount
+                            gestures.move(
+                                count,
+                                sumX / count / density,
+                                sumY / count / density,
+                                spread(event),
+                            )
+                        }
+                        MotionEvent.ACTION_POINTER_DOWN -> {
+                            gestures.fingerAdded(at, event.pointerCount, spread(event))
+                        }
                         MotionEvent.ACTION_POINTER_UP -> gestures.fingerLifted()
                         MotionEvent.ACTION_UP -> gestures.up(at)
                         MotionEvent.ACTION_CANCEL -> gestures.cancel()
@@ -133,6 +150,12 @@ class PointerPad(
                 private fun decide() {
                     gestures.tick(SystemClock.uptimeMillis())
                     schedule()
+                }
+
+                /** The distance between the first two fingers in dp, or 0 when there are not exactly two. */
+                private fun spread(event: MotionEvent): Float {
+                    if (event.pointerCount != 2) return 0f
+                    return hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1)) / density
                 }
 
                 // A hold must fire without lifting: the wearer cannot see the

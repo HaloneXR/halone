@@ -434,7 +434,7 @@ export class Shell {
       heightPx: WEB_WINDOW_SIZE.heightPx + TOOLBAR_PX,
     })
     window.browser = { tabs: [this.tab(1, parsed.href, isPrivate)], activeTab: 1, nextTab: 2 }
-    if (!isPrivate) this.browsing.visited(parsed.href, parsed.host)
+    if (!isPrivate && this.recordsHistory) this.browsing.visited(parsed.href, parsed.host)
     window.sizeLimits = {
       minWidthPx: 400,
       minHeightPx: 600,
@@ -575,7 +575,7 @@ export class Shell {
   newTab(id: WindowId, url?: string, isPrivate = false) {
     const browser = this.browserOf(id)
     const tab = this.tab(browser.nextTab++, url ?? '', isPrivate)
-    if (url && !isPrivate) this.browsing.visited(url, tab.title)
+    if (url && !isPrivate && this.recordsHistory) this.browsing.visited(url, tab.title)
     browser.tabs.push(tab)
     browser.activeTab = tab.id
     this.findManifest(this.find(id), tab)
@@ -620,7 +620,7 @@ export class Shell {
     } catch {
       tab.title = url
     }
-    if (!tab.private) this.browsing.visited(url, tab.title)
+    if (!tab.private && this.recordsHistory) this.browsing.visited(url, tab.title)
     const window = this.find(id)
     this.findManifest(window, tab)
     this.browserChanged(window)
@@ -692,6 +692,11 @@ export class Shell {
 
   get windowsAutoHide() {
     return this.state.settings['windows.autoHide'] || this.autoHideRequests.size > 0
+  }
+
+  /** Ordinary tabs reach history only while the wearer has not asked otherwise. */
+  get recordsHistory() {
+    return !this.state.settings['browser.neverStoreHistory']
   }
 
   /** Focuses a window and brings the arrangement round to it, as a click in the dock does. */

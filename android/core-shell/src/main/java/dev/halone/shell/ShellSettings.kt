@@ -108,6 +108,7 @@ class ShellSettings(private val store: SettingsStore, schemaJson: String) {
         const val BROWSER_AUTO_HIDE_TOOLBAR = "browser.autoHideToolbar"
         const val BROWSER_USER_AGENT = "browser.userAgent"
         const val BROWSER_AD_BLOCKER = "browser.adBlocker"
+        const val BROWSER_NEVER_STORE_HISTORY = "browser.neverStoreHistory"
         const val BROWSER_SEARCH_ENGINE = "browser.searchEngine"
         /** Room for any app id: a plugin's is its Android package, `/`, and its own id of up to 200 characters. */
         private const val MAX_ITEM_LENGTH = 512
@@ -135,6 +136,7 @@ class ShellSettings(private val store: SettingsStore, schemaJson: String) {
         /** `auto`, `wait` for each frame to reach the display, or run `free` of it. */
         const val TRACKING_FRAME_PACING = "tracking.framePacing"
         const val INPUT_POINTER = "input.pointer"
+        const val INPUT_POINTER_SMOOTHING = "input.pointerSmoothing"
         const val TOUCHPAD_SPEED = "input.touchpadSpeed"
         const val POINTER_MOVES_WITH_WINDOWS = "input.pointerMovesWithWindows"
         const val MOUSE_SPEED = "input.mouseSpeed"

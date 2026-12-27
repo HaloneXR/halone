@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AppInfo } from '@halone/sdk'
+import type { AppInfo, Settings } from '@halone/sdk'
 import { freeName } from '../server/files'
 import { SimBrowsing } from '../src/shell/browsing'
 import { Shell, menuSize } from '../src/shell/shell'
@@ -7,8 +7,8 @@ import { DEFAULT_SETTINGS } from '../src/shell/settings'
 
 const app = (id: string): AppInfo => ({ id, name: id, description: '', icon: '', entry: `/${id}/`, widthPx: 1280, heightPx: 800 })
 
-function shell() {
-  return new Shell({ apps: [app('files'), app('settings')], appsOrigin: 'http://apps.test', settings: { ...DEFAULT_SETTINGS } })
+function shell(settings: Partial<Settings> = {}) {
+  return new Shell({ apps: [app('files'), app('settings')], appsOrigin: 'http://apps.test', settings: { ...DEFAULT_SETTINGS, ...settings } })
 }
 
 describe('context menus', () => {
@@ -79,11 +79,18 @@ describe('routes', () => {
 
 describe('browsing', () => {
   it('records ordinary tabs in history and leaves private ones out', () => {
-    const s = shell()
+    const s = shell({ 'browser.neverStoreHistory': false })
     const web = s.openUrl('https://a.example/')
     s.newTab(web.id, 'https://secret.example/', true)
     s.newTab(web.id, 'https://b.example/')
     expect(s.browsing.listHistory().map((entry) => entry.url)).toEqual(['https://b.example/', 'https://a.example/'])
+  })
+
+  it('records nothing while never-store is on, which is the default', () => {
+    const s = shell()
+    const web = s.openUrl('https://a.example/')
+    s.newTab(web.id, 'https://b.example/')
+    expect(s.browsing.listHistory()).toEqual([])
   })
 
   it('opens a page from elsewhere in the web window there is', () => {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import type { Battery, StatusItem } from '@halone/sdk'
+import type { Battery, StatusItem, WindowInfo } from '@halone/sdk'
 import AppIcon from '../shared/AppIcon.vue'
 import BatteryIcon from '../shared/BatteryIcon.vue'
 import { useApps, useHost, useRecording, useSettings, useWindows } from '../shared/host'
@@ -41,6 +41,10 @@ const recorded = computed(() => {
 })
 const time = computed(() => now.value.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
 const appFor = (appId: string | null) => apps.value.find((app) => app.id === appId)
+/** A web window has no app of its own; it wears the browser's icon. */
+const browserApp = computed(() => apps.value.find((app) => app.id === 'browser'))
+const appForWindow = (window: WindowInfo) =>
+  appFor(window.appId) ?? (window.kind === 'web' ? browserApp.value : undefined)
 const pinnedIds = computed(() => settings.value?.['dock.pinnedApps'] ?? [])
 const pinned = computed(() =>
   pinnedIds.value.flatMap((id) => {
@@ -137,7 +141,7 @@ const GRID = [0, 1, 2].flatMap((row) => [0, 1, 2].map((column) => [8 + column * 
         :aria-label="window.title"
         @click="halone.windows.focus(window.id)"
       >
-        <AppIcon class="icon" :app="appFor(window.appId)" />
+        <AppIcon class="icon" :app="appForWindow(window)" />
         <span v-if="window.pinned" class="pin" />
       </button>
       <span v-if="windows.length === 0 && pinned.length === 0" class="empty x-muted">No windows open</span>

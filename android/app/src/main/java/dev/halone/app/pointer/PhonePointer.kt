@@ -8,6 +8,7 @@ import android.hardware.SensorManager
 import dev.halone.glasses.math.Quaternion
 import dev.halone.glasses.math.Vec3
 import java.io.Closeable
+import kotlin.math.hypot
 import kotlin.math.sqrt
 
 /**
@@ -66,6 +67,13 @@ class PhonePointer(
     var samples = 0L
         private set
 
+    /** Hand-tremor damping, 0 off to 1 strongest; see [PointerSmoother]. */
+    var smoothing: Float
+        get() = smoother.smoothing
+        set(value) { smoother.smoothing = value }
+
+    private val smoother = PointerSmoother()
+
     val available: Boolean get() = sensor != null
 
     fun start(): Boolean {
@@ -73,7 +81,7 @@ class PhonePointer(
             log("  pointer: no rotation vector sensor on this device")
             return false
         }
-        sensorManager.registerListener(this, target, SensorManager.SENSOR_DELAY_GAME)
+        sensorManager.registerListener(this, target, SensorManager.SENSOR_DELAY_FASTEST)
         log("  pointer: listening to ${target.name}")
         return true
     }
@@ -112,6 +120,8 @@ class PhonePointer(
 
         log("  pointer: calibrated — grip detected as $grip")
         log("  pointer: up-in-phone = [$upInPhone]")
+        // The pose jumped to the reference; do not let the filter sweep there.
+        smoother.reset()
     }
 
     /**
@@ -121,10 +131,41 @@ class PhonePointer(
      */
     fun turnWorld(by: Quaternion) {
         worldTurn = (by * worldTurn).normalized()
+        // The raw direction just turned with the world; keep the pointer on the
+        // same physical target instead of smoothing the jump.
+        smoother.reset()
     }
 
-    /** Pointing direction in the canonical frame, unit length. */
-    fun direction(): Vec3 {
+    /** Pointing direction in the canonical frame, unit length, smoothed for the hand's tremor. */
+    fun direction(): Vec3 = smoother.update(rawDirection(), System.nanoTime())
+
+    /**
+     * Where the hand holding the phone is, in canonical world coordinates.
+     *
+     * The phone has no position sensor, so this is built from its aim: a point
+     * forward of the wearer, down, and a little to the side. It stays fixed
+     * when only the head turns — it is not attached to the headset — and moves
+     * as the phone is aimed. Translating the phone without turning it cannot
+     * be seen by an IMU and does not move it.
+     */
+    fun handPoint(direction: Vec3 = direction()): Vec3 {
+        val length = direction.length
+        if (length < 1e-6f) return Vec3(0f, -HAND_DOWN, -HAND_FORWARD)
+        val f = direction * (1f / length)
+        val rx = -f.z
+        val rz = f.x
+        val horizontal = hypot(rx, rz)
+        val rightX = if (horizontal > 1e-4f) rx / horizontal else 1f
+        val rightZ = if (horizontal > 1e-4f) rz / horizontal else 0f
+        return Vec3(
+            f.x * HAND_FORWARD + rightX * HAND_RIGHT,
+            f.y * HAND_FORWARD - HAND_DOWN,
+            f.z * HAND_FORWARD + rightZ * HAND_RIGHT,
+        )
+    }
+
+    /** Pointing direction before smoothing, in the canonical frame, unit length. */
+    private fun rawDirection(): Vec3 {
         val delta = (reference.conjugate() * current).normalized()
         return rotate(worldTurn, rotate(basis * delta, pointingAxis))
     }
@@ -163,6 +204,11 @@ class PhonePointer(
 
         /** Above this much of gravity on the phone's Z, the screen faces up or down. */
         private const val FLAT_THRESHOLD = 0.7f
+
+        /** How far the beam's hand sits forward, down and to the side of the wearer, in metres. */
+        private const val HAND_FORWARD = 0.40f
+        private const val HAND_DOWN = 0.32f
+        private const val HAND_RIGHT = 0.16f
 
         /**
          * Rotation about X by -90 degrees, taking the phone's +Y to canonical
