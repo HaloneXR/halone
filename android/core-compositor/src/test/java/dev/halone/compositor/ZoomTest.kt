@@ -56,6 +56,32 @@ class ZoomTest {
         assertFalse(scene.setZoom(dock, 2f))
     }
 
+    /**
+     * A grab freezes the layout, and the hand holding it owns the pointer.
+     * Worn: pinching while a window was held by its title bar magnified the
+     * window the pointer had moved over, while the held one stayed in the hand.
+     */
+    @Test
+    fun `a pinch cannot zoom any window while one is held`() {
+        val scene = Scene()
+        val held = scene.add(panel("held"))
+        val other = scene.add(panel("other", yawDegrees = 30f))
+        val otherWidth = other.pose.widthMetres
+
+        scene.beginGrab(held, forward())
+
+        assertFalse(scene.setZoom(other, 2f))
+        assertEquals(otherWidth, other.pose.widthMetres, 1e-6f)
+        assertEquals(1f, other.zoom, 1e-4f)
+        assertFalse(scene.setZoom(held, 2f))
+        assertEquals(1f, held.zoom, 1e-4f)
+
+        // Once it is put down, zooming is allowed again.
+        scene.endGrab(0f)
+        assertEquals(true, scene.setZoom(other, 2f))
+        assertEquals(2f, other.zoom, 1e-4f)
+    }
+
     @Test
     fun `re-fitting to the field keeps the zoom`() {
         val scene = Scene()

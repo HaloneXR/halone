@@ -117,7 +117,7 @@ class FreeCursor {
     }
 
     private companion object {
-        val MAX_PITCH = Math.toRadians(60.0).toFloat()
+        val MAX_PITCH = Math.toRadians(89.0).toFloat()
         val INSET = Math.toRadians(0.05).toFloat()
     }
 }

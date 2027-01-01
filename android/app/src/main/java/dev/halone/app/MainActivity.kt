@@ -645,6 +645,11 @@ class MainActivity : AppCompatActivity() {
         action("recenter") { recenterView() }
         action("gaze") { reportGaze() }
         action("mag") { reportMagnetometer() }
+        action("maganchor") {
+            val mag = tracker?.magnetometer ?: return@action logLine("  no tracker")
+            mag.reanchor()
+            logLine("  magnetometer reference cleared; the next sample becomes the anchor")
+        }
         action("frames") { reportFrames() }
         action("timing") { timingStatus() }
         action("present") { presentStatus() }
@@ -1654,16 +1659,22 @@ class MainActivity : AppCompatActivity() {
 
         showPad()
 
+        // The beam starts at a point in the room, not on the screen: it should
+        // stay put as the head turns. Set one before the calibration delay so
+        // the beam is not drawn from the view-attached fallback meanwhile.
+        session.compositor?.beamOrigin = pointer.handPoint()
+
         pointerJob?.cancel()
         pointerJob = lifecycleScope.launch {
             delay(2_000)
             pointer.calibrate()
+            session.compositor?.beamOrigin = pointer.handPoint()
             // Feed the compositor continuously; the sensor rate and the frame
             // rate are unrelated, so this samples rather than pushes.
             while (true) {
                 val direction = pointer.direction()
                 session.compositor?.pointerDirection = direction
-                session.compositor?.beamOrigin = pointer.handPoint(direction)
+                session.compositor?.beamOrigin = pointer.handPoint()
                 delay(8)
             }
         }
@@ -1837,7 +1848,19 @@ class MainActivity : AppCompatActivity() {
             }
             val action = gestureAction(ShellSettings.padHold(fingers))
             val hit = stereoSession?.compositor?.lastHit
-            if (fingers == 1 && action == "scroll" && hit?.part == HitPart.TITLE_BAR) {
+            val onTitleBar = hit?.part == HitPart.TITLE_BAR
+            if (stereoSession?.scene?.grabbed != null &&
+                (action == "move-window" || (fingers == 1 && action == "scroll" && onTitleBar))
+            ) {
+                // A grab owns the pointer. A second grab gesture puts the held
+                // window down instead of failing with "already holding", which
+                // was a dead end once the pointer had moved onto another
+                // window.
+                dropOrCancelGrab()
+                activeHold = null
+                return
+            }
+            if (fingers == 1 && action == "scroll" && onTitleBar) {
                 // A title bar is a drag handle, not a page: hold it and the
                 // window is picked up at once, with no wait to see whether the
                 // pointer means to drag or open a menu.
@@ -1884,6 +1907,13 @@ class MainActivity : AppCompatActivity() {
         override fun onPinchStart() {
             if (cornerResizeTouch) cancelCornerResize()
             cancelContentPress()
+            if (stereoSession?.scene?.grabbed != null) {
+                // A grab owns the pointer: a pinch must not zoom whatever
+                // window the pointer has moved over while a window is held.
+                pinchPanel = null
+                logLine("  pinch ignored while holding a window")
+                return
+            }
             val scene = stereoSession?.scene
             val panels = scene?.panels ?: emptyList()
             val hit = stereoSession?.compositor?.lastHit
@@ -2047,8 +2077,14 @@ class MainActivity : AppCompatActivity() {
     /** Actions that happen at once, whichever gesture they are bound to. */
     private fun runGesture(action: String, source: String, hit: SceneHit? = stereoSession?.compositor?.lastHit) {
         when (action) {
-            "click" -> if (!dismissMenuOutside(hit)) {
-                hit?.let { tapAtHit(it, source) } ?: logLine("  $source click ignored: nothing under the pointer")
+            "click" -> when {
+                // A grab owns the pointer. A click anywhere puts the held
+                // window down instead of clicking whatever it has been moved
+                // over, so the wearer is never left unable to release it.
+                stereoSession?.scene?.grabbed != null -> dropOrCancelGrab()
+                !dismissMenuOutside(hit) -> hit?.let { tapAtHit(it, source) }
+                    ?: logLine("  $source click ignored: nothing under the pointer")
+                else -> Unit
             }
             "context-menu" -> contextAt(hit, source)
             "middle-click" -> middleClickAt(hit, source)
@@ -2159,6 +2195,14 @@ class MainActivity : AppCompatActivity() {
      * mouse drag would, for as long as the pointer stays on that panel.
      */
     private fun beginTouch(followPointer: Boolean = false, at: SceneHit? = null) {
+        val held = stereoSession?.scene?.grabbed
+        if (held != null) {
+            // A grab owns the pointer. A new press anywhere, including on
+            // another window, puts the held window down rather than starting a
+            // second interaction under the same hand.
+            dropOrCancelGrab()
+            return
+        }
         val current = stereoSession?.compositor?.lastHit
         if (dismissMenuOutside(at ?: current)) return
         val hit = at ?: current ?: run {
@@ -2517,11 +2561,17 @@ class MainActivity : AppCompatActivity() {
     private fun recenterView() {
         val head = tracker ?: run { logLine("  no tracker"); return }
         recentreHead(head)
+        // A recentre is the point at which the current pose is declared true,
+        // so it is also the right moment to re-learn the magnetic reference.
+        // Left alone, a reference captured in a different pose (the glasses
+        // held rather than worn) rejects every later sample as an outlier and
+        // leaves yaw to the gyro, which is a slow drift the wearer can see.
+        head.magnetometer.reanchor()
         // Every panel's own heading has to come back too, or smooth follow
         // leaves them wherever they had wandered to and recentring appears to do
         // nothing.
         stereoSession?.scene?.recentre()
-        logLine("  recentred (head + panel)")
+        logLine("  recentred (head, compass and panel)")
     }
 
     /**

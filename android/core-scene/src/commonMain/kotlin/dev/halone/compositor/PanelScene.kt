@@ -452,6 +452,10 @@ open class PanelScene<P : ScenePanel> {
      * head gaze and the phone pointer both grab the same way.
      */
     fun beginGrab(panel: P, pointerDirection: Vec3): Boolean {
+        // A grab owns the pointer until it ends. Starting a second one would
+        // quietly drop the window already in the hand, unrecorded, and let
+        // whatever is now under the pointer take the same hand.
+        if (grabbed != null) return false
         val aim = aimAngles(pointerDirection) ?: return false
         grabbed = panel
         centring = null
@@ -1270,6 +1274,10 @@ open class PanelScene<P : ScenePanel> {
      * with it.
      */
     fun setZoom(panel: P, zoom: Float): Boolean {
+        // A pinch is a layout change, and a grab freezes the layout. Worn, a
+        // pinch on the pad magnified the window the pointer had moved over
+        // while another window was still held by its title bar.
+        if (grabbed != null) return false
         if (panel !in mutable || !zoom.isFinite()) return false
         val target = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
         val applied = target / panel.zoom
@@ -1751,12 +1759,17 @@ open class PanelScene<P : ScenePanel> {
         /**
          * How far above or below eye level a panel may be dragged.
          *
-         * There are only 19 degrees of vertical field, most of it spent by the
-         * panel itself, so a drag that ran to the limits of the wearer's neck
-         * would put the panel somewhere they cannot look at without losing it
-         * off the top of the display.
+         * This was 25°, from a worn session where that was the comfortable
+         * limit and the vertical field was only 19°. It is now opened to just
+         * short of the pole so windows can be placed anywhere in the sphere;
+         * the wearer asked to test full-range placement before keeping a
+         * narrower comfort limit. The 25° finding is the baseline to compare
+         * against, not a constraint.
+         *
+         * Not exactly 90°: yaw and roll collapse at the pole, so a panel there
+         * has no stable heading to drag along.
          */
-        private val MAX_PLACEMENT_PITCH = toRadians(25.0).toFloat()
+        private val MAX_PLACEMENT_PITCH = toRadians(89.0).toFloat()
 
 
         /** Undoes a panel's heading and elevation, so its plane is `z = -d`. */

@@ -25,7 +25,7 @@ other, and when the arrangement moves at all.
 | Clearance when parked beside a panel | `Scene.CROSSING_CLEARANCE` | 6° past touching |
 | Collision policy | `Scene.collisionPolicy` | `AVOID_ALL` |
 | Clearance between two followers | `Scene.FOLLOWER_CLEARANCE` | 2° past touching |
-| Elevation a drag may reach | `Scene.MAX_PLACEMENT_PITCH` | 25° |
+| Elevation a drag may reach | `Scene.MAX_PLACEMENT_PITCH` | 89° (nearly straight up/down; was 25°) |
 | Catch-up after a deliberate turn | `Scene.catchUpSeconds` | 0.2 s, floor 150°/s |
 | Panel behind anchor, head-triggered | `Scene.TIGHT_TRACKING_SECONDS` | 0.1 s |
 | Lift while a panel is held | `StereoCompositor.GRAB_LIFT_METRES` | 0.15 m |
@@ -120,10 +120,12 @@ lift for as long as the panel is in the wearer's hand, and it has to clear the
 ~8 cm of depth a panel's own width spans at 4 m. The vergence change is under
 0.04°, and being drawn whole is what makes it look picked up.
 
-**Elevation is clamped to 25°**, and the wearer's own words for that limit were
-"I can look higher but it's uncomfortable" — the clamp stopped the panel exactly
-where they stopped wanting to follow it. Pitch needs no slot: gravity is an
-absolute reference, unlike yaw.
+**Elevation used to be clamped to 25°**, and the wearer's own words for that
+limit were "I can look higher but it's uncomfortable" — the clamp stopped the
+panel exactly where they stopped wanting to follow it. It is now 89° as an
+experiment, so windows can be placed anywhere in the sphere; the 25° finding is
+the baseline to compare against if full-range placement turns out to be worse.
+Pitch needs no slot: gravity is an absolute reference, unlike yaw.
 
 **A hand-placed slot is a claim, like pinning.** Opening or closing a panel
 leaves it alone; asking for a new slot spacing overrules it. It is also not

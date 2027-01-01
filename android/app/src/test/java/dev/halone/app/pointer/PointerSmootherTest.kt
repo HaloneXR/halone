@@ -43,6 +43,15 @@ class PointerSmootherTest {
     }
 
     @Test
+    fun `pitch is clamped just short of straight down`() {
+        val smoother = PointerSmoother(0f)
+
+        val out = smoother.update(direction(0.0, -89.5), 1_000_000_000)
+
+        assertEquals(-89.0, Math.toDegrees(kotlin.math.asin(out.y.toDouble())), 1e-3)
+    }
+
+    @Test
     fun `a still hand's tremor is damped`() {
         val smoother = PointerSmoother(1f)
         var t = 0L

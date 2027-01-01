@@ -1223,7 +1223,7 @@ function Companion() {
   this.z9_1 = toRadians(6.0);
   this.aa_1 = toRadians(2.0);
   this.ba_1 = toRadians(0.05);
-  this.ca_1 = toRadians(25.0);
+  this.ca_1 = toRadians(89.0);
 }
 protoOf(Companion).cc = function (direction, yawRadians, pitchRadians) {
   // Inline function 'kotlin.math.cos' call
@@ -1672,6 +1672,8 @@ protoOf(PanelScene).vd = function (panel) {
   return panel;
 };
 protoOf(PanelScene).wd = function (panel, pointerDirection) {
+  if (!(this.a8_1 == null))
+    return false;
   var tmp0_elvis_lhs = aimAngles(this, pointerDirection);
   var tmp;
   if (tmp0_elvis_lhs == null) {
@@ -1884,6 +1886,8 @@ protoOf(PanelScene).ie = function (panel, oldWidthPx, oldHeightPx, fixed, keepCe
   return tmp;
 };
 protoOf(PanelScene).je = function (panel, zoom) {
+  if (!(this.a8_1 == null))
+    return false;
   if (!this.y6_1.q(panel) || !isFinite(zoom))
     return false;
   var target = coerceIn(zoom, 0.5, 3.0);

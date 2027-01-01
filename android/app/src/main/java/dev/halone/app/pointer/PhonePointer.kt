@@ -8,7 +8,6 @@ import android.hardware.SensorManager
 import dev.halone.glasses.math.Quaternion
 import dev.halone.glasses.math.Vec3
 import java.io.Closeable
-import kotlin.math.hypot
 import kotlin.math.sqrt
 
 /**
@@ -59,6 +58,19 @@ class PhonePointer(
     @Volatile
     private var worldTurn: Quaternion = Quaternion.IDENTITY
 
+    /**
+     * The beam's near end in canonical world coordinates.
+     *
+     * A fixed point in the room, not a screen position: turning the head moves
+     * it across the view but not in the world. It is placed forward, down and
+     * to the right at calibration, and turned with the world on a recentre so
+     * it stays where the hand was. The phone has no position sensor, so the
+     * hand's translation cannot be followed; rotating the phone leaves the
+     * point alone.
+     */
+    @Volatile
+    private var handOrigin: Vec3 = HAND_REST
+
     @Volatile
     var grip: String = "uncalibrated"
         private set
@@ -101,6 +113,7 @@ class PhonePointer(
     fun calibrate() {
         reference = current
         worldTurn = Quaternion.IDENTITY
+        handOrigin = HAND_REST
 
         // World up, expressed in the phone's own frame.
         val upInPhone = rotate(current.conjugate(), WORLD_UP)
@@ -131,6 +144,10 @@ class PhonePointer(
      */
     fun turnWorld(by: Quaternion) {
         worldTurn = (by * worldTurn).normalized()
+        // The hand is physically still; only the canonical frame moved. Carry
+        // its point through the same turn so it stays in the same place in the
+        // room instead of staying at the same screen position.
+        handOrigin = rotate(by, handOrigin)
         // The raw direction just turned with the world; keep the pointer on the
         // same physical target instead of smoothing the jump.
         smoother.reset()
@@ -139,30 +156,8 @@ class PhonePointer(
     /** Pointing direction in the canonical frame, unit length, smoothed for the hand's tremor. */
     fun direction(): Vec3 = smoother.update(rawDirection(), System.nanoTime())
 
-    /**
-     * Where the hand holding the phone is, in canonical world coordinates.
-     *
-     * The phone has no position sensor, so this is built from its aim: a point
-     * forward of the wearer, down, and a little to the side. It stays fixed
-     * when only the head turns — it is not attached to the headset — and moves
-     * as the phone is aimed. Translating the phone without turning it cannot
-     * be seen by an IMU and does not move it.
-     */
-    fun handPoint(direction: Vec3 = direction()): Vec3 {
-        val length = direction.length
-        if (length < 1e-6f) return Vec3(0f, -HAND_DOWN, -HAND_FORWARD)
-        val f = direction * (1f / length)
-        val rx = -f.z
-        val rz = f.x
-        val horizontal = hypot(rx, rz)
-        val rightX = if (horizontal > 1e-4f) rx / horizontal else 1f
-        val rightZ = if (horizontal > 1e-4f) rz / horizontal else 0f
-        return Vec3(
-            f.x * HAND_FORWARD + rightX * HAND_RIGHT,
-            f.y * HAND_FORWARD - HAND_DOWN,
-            f.z * HAND_FORWARD + rightZ * HAND_RIGHT,
-        )
-    }
+    /** The beam's near end in canonical world coordinates; fixed in the room. */
+    fun handPoint(): Vec3 = handOrigin
 
     /** Pointing direction before smoothing, in the canonical frame, unit length. */
     private fun rawDirection(): Vec3 {
@@ -205,10 +200,17 @@ class PhonePointer(
         /** Above this much of gravity on the phone's Z, the screen faces up or down. */
         private const val FLAT_THRESHOLD = 0.7f
 
-        /** How far the beam's hand sits forward, down and to the side of the wearer, in metres. */
-        private const val HAND_FORWARD = 0.40f
-        private const val HAND_DOWN = 0.32f
-        private const val HAND_RIGHT = 0.16f
+        /**
+         * Where the beam's near end sits at calibration, in metres: far enough
+         * in front to read as a point in the room rather than at the eye, and
+         * low and right enough to follow the line of a hand.
+         */
+        private const val HAND_FORWARD = 1.0f
+        private const val HAND_DOWN = 0.18f
+        private const val HAND_RIGHT = 0.15f
+
+        /** Canonical +X right, +Y up, forward -Z. */
+        private val HAND_REST = Vec3(HAND_RIGHT, -HAND_DOWN, -HAND_FORWARD)
 
         /**
          * Rotation about X by -90 degrees, taking the phone's +Y to canonical

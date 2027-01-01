@@ -3,6 +3,7 @@ package dev.halone.compositor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FreeCursorTest {
@@ -21,6 +22,25 @@ class FreeCursorTest {
 
     /** The bottom of the title bar: 70 px of gap and bar under an 800 px panel, at 1 mm a pixel. */
     private val barBottom = Math.toDegrees(kotlin.math.atan(0.47 / 4.0)).toFloat() - 0.05f
+
+    @Test
+    fun `with no windows it can look almost straight down`() {
+        val cursor = FreeCursor()
+
+        cursor.moveBy(0f, upDegrees = -120f, Scene())
+
+        assertEquals(-89f, deg(cursor.pitchRadians), 1e-3f)
+    }
+
+    @Test
+    fun `it can reach a window placed near vertical`() {
+        val scene = Scene().apply { add(panel("below", pitchDegrees = -80f)) }
+        val cursor = FreeCursor()
+
+        cursor.moveBy(0f, upDegrees = -180f, scene)
+
+        assertTrue(deg(cursor.pitchRadians) < -70f)
+    }
 
     @Test
     fun `moving right lowers the native yaw, and the ray points where the cursor is`() {

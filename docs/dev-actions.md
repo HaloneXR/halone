@@ -19,6 +19,7 @@ adb logcat -s Halone:I
 | `axes`     | guided walkthrough to pin down a device's axis convention |
 | `gravity`  | which axis is gravity on right now |
 | `drift`    | measure residual yaw drift over 60s after bias calibration |
+| `mag` / `maganchor` | report the compass, or clear its reference so the next sample re-learns it |
 | `calib`    | dump the per-unit factory calibration blob (FoV, distortion, biases) |
 | `calibsource` | which calibration is in use — the unit's own, or the fallback |
 | `calibcheck` | check the factory bias against this device, at rest |

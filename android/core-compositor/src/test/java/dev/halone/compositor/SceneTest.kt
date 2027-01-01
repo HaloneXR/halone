@@ -1297,20 +1297,18 @@ class SceneTest {
     }
 
     /**
-     * Elevation is the one axis a drag can leave the wearer unable to recover
-     * from: there are 19 degrees of vertical field and a neck with far more
-     * travel than that, so a panel dragged to where it was looked at can end up
-     * where it can never be looked at again.
+     * Full-range placement: a panel can be put almost straight down (and up).
+     * The clamp stops just short of the pole, where yaw has no stable heading.
      */
     @Test
-    fun `a drag cannot lift a panel out of the field of view`() {
+    fun `a drag can lift a panel anywhere within the sphere`() {
         val scene = Scene()
         val held = scene.add(panel("held"))
 
         scene.beginGrab(held, rayAt(0f, 0f))
-        scene.updateGrab(rayAt(0f, 70f))
+        scene.updateGrab(rayAt(0f, -90f))
 
-        assertEquals(25f, deg(held.pose.pitchRadians), 1e-3f)
+        assertEquals(-89f, deg(held.pose.pitchRadians), 1e-3f)
     }
 
     /** Elevation needs no slot: gravity is an absolute reference, unlike yaw. */
@@ -1338,6 +1336,19 @@ class SceneTest {
 
         assertNull(scene.grabbed)
         assertNull(scene.endGrab(rad(0f)))
+    }
+
+    /** A grab owns the pointer: a second one must not silently replace it. */
+    @Test
+    fun `a second grab does not replace the held window`() {
+        val scene = Scene()
+        val first = scene.add(panel("first"))
+        val second = scene.add(panel("second", yawDegrees = 30f))
+
+        assertTrue(scene.beginGrab(first, rayAtYaw(0f)))
+        assertFalse(scene.beginGrab(second, rayAtYaw(30f)))
+
+        assertSame(first, scene.grabbed)
     }
 
     // --- Elevation, follower clearance and layout speed -------------------

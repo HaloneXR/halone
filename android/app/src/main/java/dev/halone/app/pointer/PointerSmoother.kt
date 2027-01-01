@@ -65,7 +65,7 @@ class PointerSmoother(smoothing: Float = DEFAULT) {
             filteredPitch = pitch
             yawSpeed = 0f
             pitchSpeed = 0f
-            return d
+            return directionOf(yaw, pitch)
         }
 
         var dt = (atNs - lastNs) / 1e9f
@@ -98,6 +98,12 @@ class PointerSmoother(smoothing: Float = DEFAULT) {
         )
     }
 
+    /** A unit direction from the clamped yaw and pitch the filter works in. */
+    private fun directionOf(yaw: Float, pitch: Float): Vec3 {
+        val cosPitch = cos(pitch)
+        return Vec3(-sin(yaw) * cosPitch, sin(pitch), -cos(yaw) * cosPitch)
+    }
+
     private fun alpha(cutoffHz: Float, dt: Float): Float {
         val tau = 1f / (2f * PI.toFloat() * cutoffHz.coerceAtLeast(0.01f))
         return dt / (tau + dt)
@@ -117,8 +123,8 @@ class PointerSmoother(smoothing: Float = DEFAULT) {
         private const val DERIVATIVE_CUTOFF = 1.2f
         private const val MIN_DT = 0.001f
         private const val MAX_DT = 0.1f
-        private val MIN_PITCH = Math.toRadians(-85.0).toFloat()
-        private val MAX_PITCH = Math.toRadians(85.0).toFloat()
+        private val MIN_PITCH = Math.toRadians(-89.0).toFloat()
+        private val MAX_PITCH = Math.toRadians(89.0).toFloat()
 
         fun wrapPi(angle: Float): Float {
             var a = angle

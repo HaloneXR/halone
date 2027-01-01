@@ -433,9 +433,10 @@ class StereoCompositor(
     var pointerDirection: Vec3? = null
 
     /**
-     * Where the gyro beam starts, in world coordinates: the hand holding the
-     * phone. It stays put when only the head turns, and moves as the phone is
-     * aimed. Null draws the beam from a fixed point at the bottom of the view.
+     * Where the gyro beam starts, in world coordinates. It is a point in the
+     * room, not on the screen: turning the head moves it across the view but
+     * does not move it in the world. Null draws it from a fixed point in the
+     * lower right of the view.
      */
     @Volatile
     var beamOrigin: Vec3? = null
@@ -1322,14 +1323,15 @@ class StereoCompositor(
     }
 
     /**
-     * The gyro pointer's beam, from the hand holding the phone to the cursor.
+     * The gyro pointer's beam, from a point in the room to the cursor.
      *
      * The start is a world point projected through a head-centred, mono view,
      * so both eyes draw it from the same screen position: a beam anchored in
      * the world near the eyes cannot be fused, and the two lines meet at the
      * cursor as a V. Making the near end one screen point and the far end each
-     * eye's cursor keeps it a single line, while the start still stays fixed
-     * in the room as the head turns and moves as the phone is aimed.
+     * eye's cursor keeps it a single line. Because the start is a room point,
+     * turning the head moves it across the view but leaves it where it is in
+     * the world; a start pinned to the view slid along with the wearer.
      */
     private fun drawBeam(viewProjection: FloatArray) {
         var fromX = BEAM_SCREEN_X
@@ -1747,9 +1749,9 @@ class StereoCompositor(
         /** The ring's picture, in panel pixels. */
         private const val RING_PX = 26f
 
-        /** Where the beam starts in the eye's screen space: below the view, a little to the right. */
-        private const val BEAM_SCREEN_X = 0.12f
-        private const val BEAM_SCREEN_Y = -1.05f
+        /** The fallback beam start in screen space, used until a world origin is set. */
+        private const val BEAM_SCREEN_X = 0.55f
+        private const val BEAM_SCREEN_Y = -0.85f
 
         /** The beam's width in normalised screen units: a thin line, about three pixels on an eye. */
         private const val BEAM_SCREEN_WIDTH = 0.0032f
